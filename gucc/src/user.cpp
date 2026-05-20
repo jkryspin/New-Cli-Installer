@@ -25,13 +25,19 @@ auto create_group(std::string_view group, std::string_view mountpoint, bool is_s
     // 2. add parameter if the group should be --system group
 
     // --force is used to exit successfully if the group already exists
-    const auto& cmd = fmt::format(FMT_COMPILE("groupadd --force {}{}"), is_system ? "--system"sv : ""sv, group);
+    const auto& cmd = fmt::format(FMT_COMPILE("groupadd --force {}{}"), is_system ? "--system "sv : ""sv, group);
     return utils::arch_chroot_checked(cmd, mountpoint);
 }
 
 auto set_user_password(std::string_view username, std::string_view password, std::string_view mountpoint) noexcept -> bool {
-    // TODO(vnepogodin): should encrypt user password properly here
-    const auto& encrypted_passwd = utils::exec(fmt::format(FMT_COMPILE("openssl passwd {}"), password));
+    // Escape single quotes so the password is safe inside a single-quoted shell argument.
+    // TODO: replace openssl passwd shell-out with direct crypt() call to avoid all shell injection.
+    std::string escaped_password{password};
+    for (std::size_t pos = 0; (pos = escaped_password.find('\'', pos)) != std::string::npos; pos += 4) {
+        escaped_password.replace(pos, 1, "'\\''");
+    }
+    // -6 selects SHA-512; without a flag openssl defaults to DES which is disabled on Arch (libxcrypt --enable-obsolete-api=no)
+    const auto& encrypted_passwd = utils::exec(fmt::format(FMT_COMPILE("openssl passwd -6 '{}'"), escaped_password));
     const auto& password_set_cmd = fmt::format(FMT_COMPILE("usermod -p '{}' {}"), encrypted_passwd, username);
     if (!utils::arch_chroot_checked(password_set_cmd, mountpoint)) {
         spdlog::error("Failed to set password for user {}", username);
